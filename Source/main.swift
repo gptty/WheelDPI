@@ -1,7 +1,8 @@
 import Cocoa
+import ServiceManagement
 
 final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    let window = NSWindow(contentRect: NSRect(x:0,y:0,width:420,height:372),
+    let window = NSWindow(contentRect: NSRect(x:0,y:0,width:420,height:410),
                           styleMask:[.titled,.closable,.miniaturizable], backing:.buffered,defer:false)
     let first = NSPopUpButton()
     let second = NSPopUpButton()
@@ -12,18 +13,73 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var ready = false
     var running = false
 
+    let login = NSButton(checkboxWithTitle:"Open at login",target:nil,action:nil)
+    let tray = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
+    let summary = NSMenuItem()
+    let toggle = NSMenuItem()
+    let defaults = UserDefaults.standard
+
+    @objc func showSettings() {
+        refreshLogin()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true)
+    }
+
+    func applicationShouldHandleReopen(_ sender:NSApplication, hasVisibleWindows:Bool) -> Bool {
+        showSettings()
+        return true
+    }
+
+    func applicationDidBecomeActive(_ notification:Notification) { refreshLogin() }
+
+    func refreshLogin() {
+        let state = SMAppService.mainApp.status
+        login.allowsMixedState = state == .requiresApproval
+        login.state = state == .requiresApproval ? .mixed : state == .enabled ? .on : .off
+        login.title = state == .requiresApproval ? "Open at login (approval required)" : "Open at login"
+    }
+
+    @objc func changeLogin() {
+        let service = SMAppService.mainApp
+        defer { refreshLogin() }
+        do {
+            if service.status == .enabled { try service.unregister() }
+            else if service.status != .requiresApproval { try service.register() }
+            if service.status == .requiresApproval {
+                SMAppService.openSystemSettingsLoginItems()
+            }
+        } catch {
+            let alert = NSAlert(error:error)
+            alert.messageText = "Couldn’t update the login item"
+            alert.beginSheetModal(for:window)
+        }
+    }
+
+    @objc func selectionChanged() {
+        guard let a = first.titleOfSelectedItem, let b = second.titleOfSelectedItem else { return }
+        if a != b { defaults.set([a,b],forKey:"dpiPair") }
+        display(a == b ? "Choose two different DPI values." : "Saved · \(a) and \(b) DPI")
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
-        let appMenu = NSMenu()
-        let item = NSMenuItem()
-        menu.addItem(item)
-        item.submenu = appMenu
-        appMenu.addItem(withTitle:"Quit Wheel DPI",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
-        NSApp.mainMenu = menu
+        menu.autoenablesItems = false
+        summary.isEnabled = false
+        menu.addItem(summary)
+        toggle.target = self
+        toggle.action = #selector(clicked)
+        menu.addItem(toggle)
+        menu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle:"Quit Wheel DPI",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q").target = NSApp
+        tray.menu = menu
+        tray.button?.toolTip = "Wheel DPI"
+        tray.button?.title = "DPI"
+        window.isReleasedWhenClosed = false
         window.title = "Wheel DPI"
         window.delegate = self
         func place(_ view:NSView,_ x:Int,_ y:Int,_ w:Int,_ h:Int) {
-            view.frame = NSRect(x:x,y:y,width:w,height:h)
+            view.frame = NSRect(x:x,y:y + (y >= 111 ? 38 : 0),width:w,height:h)
             window.contentView!.addSubview(view)
         }
         func label(_ text:String,_ x:Int,_ y:Int,_ size:CGFloat,_ weight:NSFont.Weight) {
@@ -38,11 +94,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         label("DPI B",226,231,12,.semibold)
         for (index,box) in [first,second].enumerated() {
             box.controlSize = .large
+            box.target = self
+            box.action = #selector(selectionChanged)
             box.addItem(withTitle:"—")
             place(box,25+index*197,188,172,38)
         }
         status.font = .monospacedDigitSystemFont(ofSize:14,weight:.medium)
         place(status,29,111,362,62)
+        login.target = self
+        login.action = #selector(changeLogin)
+        login.toolTip = "Launch Wheel DPI when you sign in. Cycling starts manually."
+        place(login,28,111,360,24)
+        refreshLogin()
         action.controlSize = .large
         action.bezelStyle = .rounded
         action.target = self
@@ -54,8 +117,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         settings.contentTintColor = .linkColor
         place(settings,40,20,340,26)
         window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps:true)
+        if SMAppService.mainApp.status != .enabled { showSettings() }
         probe()
     }
 
@@ -68,7 +130,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         first.isEnabled = ready && !running && !busy
         second.isEnabled = first.isEnabled
         action.title = busy ? "Please wait…" : running ? "Stop and restore DPI" : ready ? "Start cycling" : "Connect again"
-        action.isEnabled = !busy
+        action.isEnabled = !busy && (!ready || running || first.indexOfSelectedItem != second.indexOfSelectedItem)
+        toggle.title = action.title
+        toggle.isEnabled = action.isEnabled
+        summary.title = String(message.prefix(while: { $0 != "\n" }).prefix(60))
+        tray.button?.title = running ? "DPI ●" : "DPI"
     }
 
     func finished(_ message:String, retry:Bool) {
@@ -88,7 +154,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 let dpi = try mouse.read()
                 mouse.close()
                 DispatchQueue.main.async {
-                    for (box,target) in [(self.first,800),(self.second,1600)] {
+                    let saved = self.defaults.stringArray(forKey:"dpiPair")?.compactMap { Int($0) } ?? []
+                    let valid = saved.count == 2 && saved.allSatisfy(values.contains) && saved[0] != saved[1]
+                    for (box,target) in zip([self.first,self.second],valid ? saved : [800,1600]) {
                         box.removeAllItems()
                         box.addItems(withTitles:values.map(String.init))
                         let best = values.min { abs($0-target) < abs($1-target) }!
@@ -182,7 +250,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         thread.start()
     }
 
-    func windowShouldClose(_ sender:NSWindow) -> Bool { NSApp.terminate(nil); return false }
+    func windowShouldClose(_ sender:NSWindow) -> Bool {
+        sender.orderOut(nil)
+        return false
+    }
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
         guard let thread = worker else { return .terminateNow }
         quitting = true
@@ -194,6 +265,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 let app = NSApplication.shared
 let controller = Controller()
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(.accessory)
 app.delegate = controller
 app.run()
