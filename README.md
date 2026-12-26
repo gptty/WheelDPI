@@ -1,4 +1,4 @@
-# WheelDPI v1.2
+# WheelDPI
 
 Alternate between two sensor DPI settings on every vertical wheel step in either direction. Normal scrolling continues. Both Swift interfaces share the same Logitech HID++ 0x2201 implementation.
 
@@ -6,9 +6,11 @@ Alternate between two sensor DPI settings on every vertical wheel step in either
 
 ## Downloads
 
-[macOS menu bar app (ZIP)](https://github.com/gptty/WheelDPI/releases/download/v1.2/WheelDPI-v1.2-macos-arm64.zip) · [Command-line tool (ZIP)](https://github.com/gptty/WheelDPI/releases/download/v1.2/wheel-dpi-cli-v1.2-macos-arm64.zip)
+<!-- Publish WheelDPI-macos-arm64.zip and wheel-dpi-cli-macos-arm64.zip with each release to keep these links working. -->
 
-Both [v1.2 release](https://github.com/gptty/WheelDPI/releases/tag/v1.2) downloads require Apple silicon and macOS 13 or later. Sign in to GitHub with access to this private repository. Unzip the app and move it to Applications, or unzip the CLI and follow the [Terminal instructions](#terminal).
+[macOS menu bar app (ZIP)](https://github.com/gptty/WheelDPI/releases/latest/download/WheelDPI-macos-arm64.zip) · [Command-line tool (ZIP)](https://github.com/gptty/WheelDPI/releases/latest/download/wheel-dpi-cli-macos-arm64.zip)
+
+Both downloads from the [latest release](https://github.com/gptty/WheelDPI/releases/latest) require Apple silicon and macOS 13 or later. Unzip the app and move it to Applications, or unzip the CLI and follow the [Terminal instructions](#terminal).
 
 ## Build from source
 
