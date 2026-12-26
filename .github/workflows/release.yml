@@ -1,0 +1,73 @@
+name: Release WheelDPI
+
+'on':
+  push:
+    tags:
+      - 'v[0-9]*'
+
+permissions:
+  contents: write
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  release:
+    if: github.event.created && !github.event.deleted
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Validate version tag
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$ ]]; then
+            echo "::error::Expected v1.3, v1.3.0 or v1.3.0-rc.1"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Test wheel and HID++ logic
+        run: |
+          swiftc Source/Mouse.swift Source/Tests.swift -o "$RUNNER_TEMP/wheel-tests"
+          "$RUNNER_TEMP/wheel-tests"
+
+      - name: Stamp version and build both Apple silicon binaries
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          plutil -replace CFBundleShortVersionString -string "${version%%-*}" Source/Info.plist
+          plutil -replace CFBundleVersion -string "$((GITHUB_RUN_NUMBER + 3))" Source/Info.plist
+          zsh Source/build.sh
+
+      - name: Package and verify release downloads
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent --norsrc WheelDPI.app dist/WheelDPI-macos-arm64.zip
+          zip -q dist/wheel-dpi-cli-macos-arm64.zip wheel-dpi
+          check="$(mktemp -d)"
+          for archive in dist/*.zip; do
+            ditto -x -k "$archive" "$check"
+          done
+          for binary in "$check/WheelDPI.app/Contents/MacOS/WheelDPI" "$check/wheel-dpi"; do
+            test -x "$binary"
+            lipo -verify_arch arm64 "$binary"
+          done
+          codesign --verify --strict "$check/WheelDPI.app"
+          codesign --verify "$check/wheel-dpi"
+          shasum -a 256 dist/*.zip
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          channel=(--latest)
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            channel=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag "${channel[@]}" --title "WheelDPI $GITHUB_REF_NAME" \
+            --generate-notes --notes "Apple silicon, macOS 13 or later. Both builds are ad hoc signed and unnotarized. See the README for Input Monitoring setup." \
+            dist/WheelDPI-macos-arm64.zip dist/wheel-dpi-cli-macos-arm64.zip
