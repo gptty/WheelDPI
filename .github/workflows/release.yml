@@ -2,6 +2,11 @@ name: Release WheelDPI
 
 'on':
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing prerelease tag to rebuild
+        required: true
+        type: string
   push:
     tags:
       - 'v[0-9]*'
@@ -9,11 +14,13 @@ name: Release WheelDPI
 permissions:
   contents: write
 
-concurrency: release-${{ github.ref }}
+concurrency: release-${{ inputs.tag || github.ref_name }}
 
 jobs:
   release:
-    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'workflow_dispatch' || (github.event.created && !github.event.deleted))
+    if: github.event_name == 'workflow_dispatch' || (github.event.created && !github.event.deleted)
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     runs-on: macos-15
     timeout-minutes: 20
     defaults:
@@ -22,13 +29,18 @@ jobs:
     steps:
       - name: Validate version tag
         run: |
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$ ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$RELEASE_TAG" != *-* ]]; then
+            echo "::error::Manual builds require a prerelease tag"
+            exit 1
+          fi
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$ ]]; then
             echo "::error::Expected v1.3, v1.3.0 or v1.3.0-rc.1"
             exit 1
           fi
 
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
           persist-credentials: false
 
       - name: Test wheel and HID++ logic
@@ -38,7 +50,7 @@ jobs:
 
       - name: Stamp version and build both Apple silicon binaries
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           plutil -replace CFBundleShortVersionString -string "${version%%-*}" Source/Info.plist
           plutil -replace CFBundleVersion -string "$((GITHUB_RUN_NUMBER + 3))" Source/Info.plist
           zsh Source/build.sh
@@ -54,7 +66,7 @@ jobs:
           done
           for binary in "$check/WheelDPI.app/Contents/MacOS/WheelDPI" "$check/wheel-dpi"; do
             test -x "$binary"
-            lipo -verify_arch arm64 "$binary"
+            lipo "$binary" -verify_arch arm64
           done
           codesign --verify --strict "$check/WheelDPI.app"
           codesign --verify "$check/wheel-dpi"
@@ -65,20 +77,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           channel=(--latest)
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+          if [[ "$RELEASE_TAG" == *-* ]]; then
             channel=(--prerelease)
             # The web release editor creates the prerelease along with its tag.
-            if info="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName,isPrerelease,isDraft,assets)"; then
-              jq -e --arg tag "$GITHUB_REF_NAME" '
+            if info="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isPrerelease,isDraft,assets)"; then
+              jq -e --arg tag "$RELEASE_TAG" '
                 .tagName == $tag and .isPrerelease and (.isDraft | not) and
                 all(.assets[]; .name != "WheelDPI-macos-arm64.zip" and .name != "wheel-dpi-cli-macos-arm64.zip")
               ' <<< "$info"
-              gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
                 dist/WheelDPI-macos-arm64.zip dist/wheel-dpi-cli-macos-arm64.zip
               exit 0
             fi
           fi
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag "${channel[@]}" --title "WheelDPI $GITHUB_REF_NAME" \
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag "${channel[@]}" --title "WheelDPI $RELEASE_TAG" \
             --generate-notes --notes "Apple silicon, macOS 13 or later. Both builds are ad hoc signed and unnotarized. See the README for Input Monitoring setup." \
             dist/WheelDPI-macos-arm64.zip dist/wheel-dpi-cli-macos-arm64.zip
