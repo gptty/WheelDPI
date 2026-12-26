@@ -4,7 +4,13 @@ Alternate between two sensor DPI settings on every vertical wheel step in either
 
 **Experimental** · Targets one Bluetooth Pebble M350s on Apple silicon with macOS 13 or later. Automatic startup was verified on a Pebble M350s with DPI A applied before the first scroll. A physical sleep and wake cycle remains untested.
 
-## Build and run
+## Downloads
+
+[macOS menu bar app (ZIP)](https://github.com/gptty/WheelDPI/releases/download/v1.2/WheelDPI-v1.2-macos-arm64.zip) · [Command-line tool (ZIP)](https://github.com/gptty/WheelDPI/releases/download/v1.2/wheel-dpi-cli-v1.2-macos-arm64.zip)
+
+Both [v1.2 release](https://github.com/gptty/WheelDPI/releases/tag/v1.2) downloads require Apple silicon and macOS 13 or later. Sign in to GitHub with access to this private repository. Unzip the app and move it to Applications, or unzip the CLI and follow the [Terminal instructions](#terminal).
+
+## Build from source
 
 Install Xcode Command Line Tools, then run from the repository root.
 
