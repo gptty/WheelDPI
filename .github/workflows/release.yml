@@ -1,6 +1,7 @@
 name: Release WheelDPI
 
 'on':
+  workflow_dispatch:
   push:
     tags:
       - 'v[0-9]*'
@@ -12,7 +13,7 @@ concurrency: release-${{ github.ref }}
 
 jobs:
   release:
-    if: github.event.created && !github.event.deleted
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'workflow_dispatch' || (github.event.created && !github.event.deleted))
     runs-on: macos-15
     timeout-minutes: 20
     defaults:
@@ -66,6 +67,16 @@ jobs:
           channel=(--latest)
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             channel=(--prerelease)
+            # The web release editor creates the prerelease along with its tag.
+            if info="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName,isPrerelease,isDraft,assets)"; then
+              jq -e --arg tag "$GITHUB_REF_NAME" '
+                .tagName == $tag and .isPrerelease and (.isDraft | not) and
+                all(.assets[]; .name != "WheelDPI-macos-arm64.zip" and .name != "wheel-dpi-cli-macos-arm64.zip")
+              ' <<< "$info"
+              gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+                dist/WheelDPI-macos-arm64.zip dist/wheel-dpi-cli-macos-arm64.zip
+              exit 0
+            fi
           fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag "${channel[@]}" --title "WheelDPI $GITHUB_REF_NAME" \
