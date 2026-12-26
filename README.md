@@ -1,8 +1,8 @@
-# WheelDPI
+# WheelDPI v1.2
 
 Alternate between two sensor DPI settings on every vertical wheel step in either direction. Normal scrolling continues. Both Swift interfaces share the same Logitech HID++ 0x2201 implementation.
 
-**Experimental** · Targets one Bluetooth Pebble M350s on Apple silicon with macOS 13 or later. Simulated reports passed tests. Physical DPI changes and restoration still need verification with Input Monitoring enabled.
+**Experimental** · Targets one Bluetooth Pebble M350s on Apple silicon with macOS 13 or later. Automatic startup was verified on a Pebble M350s with DPI A applied before the first scroll. A physical sleep and wake cycle remains untested.
 
 ## Build and run
 
@@ -19,7 +19,7 @@ Allow WheelDPI in System Settings → Privacy & Security → Input Monitoring an
 
 Wheel DPI remembers the last two distinct DPI selections and checks them against the connected mouse on launch. Closing the window keeps the app running. Use **DPI** in the menu bar to start or stop cycling, reopen Settings, or quit. A dot indicates active cycling.
 
-**Open at login** launches the app in the menu bar when you sign in. Cycling still starts manually. If macOS asks for approval, review Login Items in System Settings. After a local rebuild you may need to grant Input Monitoring again.
+**Cycle at login and wake** launches Wheel DPI at sign-in and automatically starts cycling on launch and system wake. The app applies DPI A immediately and verifies the sensor value. The first wheel step selects B. If the mouse is unavailable, Wheel DPI retries every five seconds. Stop pauses cycling until the next wake or launch. Uncheck the option to disable automatic startup. A running session also reconnects on wake. If macOS asks for approval, review Login Items in System Settings. After a local rebuild you may need to grant Input Monitoring again.
 
 ## Terminal
 
