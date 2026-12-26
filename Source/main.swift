@@ -12,8 +12,35 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var quitting = false
     var ready = false
     var running = false
+    var automatic = false
+    var restartPending = false
+    var retryTimer: Timer?
+    var baseline: Int?
 
-    let login = NSButton(checkboxWithTitle:"Open at login",target:nil,action:nil)
+    @objc func wake(_ note: Notification) {
+        guard !quitting, running || automatic || SMAppService.mainApp.status == .enabled else { return }
+        automatic = true
+        retryTimer?.invalidate()
+        retryTimer = nil
+        if let worker {
+            restartPending = true
+            display("Reconnecting after wake…",busy:true)
+            worker.cancel()
+        } else { probe() }
+    }
+
+    func retryLater() {
+        retryTimer?.invalidate()
+        retryTimer = Timer.scheduledTimer(withTimeInterval:5,repeats:false) { [weak self] _ in
+            guard let self, self.automatic, self.worker == nil, !self.quitting else { return }
+            self.retryTimer = nil
+            self.probe()
+        }
+        action.title = "Cancel reconnect"
+        toggle.title = action.title
+    }
+
+    let login = NSButton(checkboxWithTitle:"Cycle at login and wake",target:nil,action:nil)
     let tray = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
     let summary = NSMenuItem()
     let toggle = NSMenuItem()
@@ -36,14 +63,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let state = SMAppService.mainApp.status
         login.allowsMixedState = state == .requiresApproval
         login.state = state == .requiresApproval ? .mixed : state == .enabled ? .on : .off
-        login.title = state == .requiresApproval ? "Open at login (approval required)" : "Open at login"
+        login.title = state == .requiresApproval ? "Cycle at login and wake (approval required)" : "Cycle at login and wake"
     }
 
     @objc func changeLogin() {
         let service = SMAppService.mainApp
         defer { refreshLogin() }
         do {
-            if service.status == .enabled { try service.unregister() }
+            if service.status == .enabled {
+                try service.unregister()
+                if retryTimer != nil { clicked() }
+                automatic = false
+            }
             else if service.status != .requiresApproval { try service.register() }
             if service.status == .requiresApproval {
                 SMAppService.openSystemSettingsLoginItems()
@@ -103,7 +134,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         place(status,29,111,362,62)
         login.target = self
         login.action = #selector(changeLogin)
-        login.toolTip = "Launch Wheel DPI when you sign in. Cycling starts manually."
+        login.toolTip = "Apply DPI A and start cycling when you sign in or wake this Mac."
         place(login,28,111,360,24)
         refreshLogin()
         action.controlSize = .large
@@ -116,8 +147,17 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         settings.isBordered = false
         settings.contentTintColor = .linkColor
         place(settings,40,20,340,26)
+        let quitMenu = NSMenu()
+        let root = NSMenuItem()
+        quitMenu.addItem(root)
+        root.submenu = NSMenu()
+        root.submenu?.addItem(withTitle:"Quit Wheel DPI",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        NSApp.mainMenu = quitMenu
         window.center()
-        if SMAppService.mainApp.status != .enabled { showSettings() }
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(wake(_:)),
+            name:NSWorkspace.didWakeNotification,object:nil)
+        automatic = SMAppService.mainApp.status == .enabled
+        if !automatic { showSettings() }
         probe()
     }
 
@@ -142,7 +182,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         running = false
         ready = !retry
         display(message)
-        if quitting { NSApp.reply(toApplicationShouldTerminate:true) }
+        if quitting { NSApp.reply(toApplicationShouldTerminate:true); return }
+        if restartPending {
+            restartPending = false
+            probe()
+        } else if automatic {
+            if retry { retryLater() }
+            else { start(applyA:true) }
+        }
     }
 
     func probe() {
@@ -177,12 +224,25 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func clicked() {
+        if retryTimer != nil {
+            retryTimer?.invalidate()
+            retryTimer = nil
+            automatic = false
+            display("Automatic reconnect paused.")
+            return
+        }
         if running {
+            automatic = false
             display("Restoring original DPI…",busy:true)
             worker?.cancel()
             return
         }
         guard ready else { probe(); return }
+        start(applyA:false)
+    }
+
+    func start(applyA:Bool) {
+        let previous = baseline
         guard let a = Int(first.titleOfSelectedItem ?? ""), let b = Int(second.titleOfSelectedItem ?? ""), a != b else {
             display("Choose two different DPI values.")
             return
@@ -191,19 +251,26 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         display("Starting…")
         let thread = Thread {
             let mouse = Mouse()
-            var restore: Int?
+            var restore: Int? = previous
             var message = ""
             var failed = false
             do {
                 let values = try mouse.connect()
-                let original = try mouse.read()
+                let current = try mouse.read()
+                let original = previous ?? current
                 guard values.contains(a), values.contains(b), values.contains(original) else {
                     throw Failure("DPI options changed. Reconnect to refresh them.")
                 }
-                var cycle = Cycle(a:a,b:b,current:original)
+                var cycle = Cycle(a:a,b:b,current:current)
                 var removed = false
                 mouse.disconnected = { removed = true }
                 mouse.wheel = { cycle.wheel($0) }
+                if applyA && !Thread.current.isCancelled {
+                    restore = original
+                    try mouse.write(a)
+                    guard try mouse.read() == a else { throw Failure("Could not verify DPI A.") }
+                    cycle.current = a
+                }
                 var count = 0
                 func update() {
                     let text = "Active · \(cycle.current) DPI · \(count) steps\nOriginal setting · \(original) DPI"
@@ -237,14 +304,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 do {
                     try mouse.write(original)
                     guard try mouse.read() == original else { throw Failure("Restore failed.") }
+                    restore = nil
                 } catch {
                     message = "Could not confirm restoration to \(original) DPI. Check your mouse settings."
                     failed = true
                 }
             }
             mouse.close()
-            let result = (message,failed)
-            DispatchQueue.main.async { self.finished(result.0,retry:result.1) }
+            let result = (message,failed,restore)
+            DispatchQueue.main.async {
+                self.baseline = result.2
+                self.finished(result.0,retry:result.1)
+            }
         }
         worker = thread
         thread.start()
@@ -255,6 +326,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
+        retryTimer?.invalidate()
         guard let thread = worker else { return .terminateNow }
         quitting = true
         display("Closing…",busy:true)
